@@ -26,6 +26,7 @@ use Openeuropa\GptAtEcPhpClient\Resources\Responses;
 use Openeuropa\GptAtEcPhpClient\Responses\StreamResponse;
 use Openeuropa\Tests\GptAtEcPhpClient\Traits\ClientMockTrait;
 use Openeuropa\Tests\GptAtEcPhpClient\Traits\FixturesTrait;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class ResponsesTest extends TestCase
@@ -160,7 +161,7 @@ class ResponsesTest extends TestCase
     }
 
     /**
-     * A "function_call" item without "status" (gpt-oss-120b) is completed.
+     * Hydrates a "function_call" item without "status" (gpt-oss-120b).
      */
     public function testCreateWithFunctionCallWithoutStatus(): void {
         $payload = [
@@ -194,6 +195,41 @@ class ResponsesTest extends TestCase
     }
 
     /**
+     * A "function_call" item without "status" takes it from its response.
+     */
+    #[DataProvider('functionCallStatusDataProvider')]
+    public function testCreateFunctionCallStatusFollowsResponse(string $responseStatus, string $expectedItemStatus): void {
+        $payload = [
+            'model' => 'gpt-oss-120b',
+            'input' => 'Hello!',
+        ];
+
+        $fixture = $this->getFixture('responses/responses/create_function_call');
+        $fixture['status'] = $responseStatus;
+
+        $client = $this->getClientMock(
+            'POST',
+            'responses',
+            $payload,
+            Response::from($fixture, []),
+        );
+
+        $result = $client->responses()->create($payload);
+
+        $this->assertSame($responseStatus, $result->status);
+        $this->assertInstanceOf(OutputFunctionToolCall::class, $result->output[1]);
+        $this->assertSame($expectedItemStatus, $result->output[1]->status);
+    }
+
+    public static function functionCallStatusDataProvider(): \Generator {
+        yield 'completed' => ['completed', 'completed'];
+        yield 'in progress' => ['in_progress', 'in_progress'];
+        // Cut off at the token limit: the call may be truncated.
+        yield 'incomplete' => ['incomplete', 'incomplete'];
+        yield 'failed' => ['failed', 'incomplete'];
+    }
+
+    /**
      * A "status" returned by the API is kept as-is.
      */
     public function testCreateKeepsFunctionCallStatus(): void {
@@ -202,9 +238,10 @@ class ResponsesTest extends TestCase
             'input' => 'Hello!',
         ];
 
+        // The call was finished before the response was cut off.
         $fixture = $this->getFixture('responses/responses/create_function_call');
         $fixture['status'] = 'incomplete';
-        $fixture['output'][1]['status'] = 'incomplete';
+        $fixture['output'][1]['status'] = 'completed';
 
         $client = $this->getClientMock(
             'POST',
@@ -216,7 +253,7 @@ class ResponsesTest extends TestCase
         $result = $client->responses()->create($payload);
 
         $this->assertInstanceOf(OutputFunctionToolCall::class, $result->output[1]);
-        $this->assertSame('incomplete', $result->output[1]->status);
+        $this->assertSame('completed', $result->output[1]->status);
     }
 
     public function testAvailableEndpoints(): void {
